@@ -1,20 +1,36 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { baseLabel, filterSwatch } from "@/lib/filters";
 import { RECIPE_FIELDS, type RecipeKey } from "@/lib/recipe";
 import { FILM_PRESETS } from "@/lib/lut/presets";
 import { outputSize, SAVE_RESOLUTIONS, savePreset, type SaveResolutionId } from "@/lib/resolution";
-import { aspectRatio, type AspectId, type CustomLut, type Recipe, type TabId } from "@/lib/types";
+import {
+  aspectRatio,
+  type AspectId,
+  type CustomFilter,
+  type CustomLut,
+  type Recipe,
+  type TabId,
+} from "@/lib/types";
 
 type ControlDeckProps = {
   tab: TabId;
   onTab: (tab: TabId) => void;
   lutId: string;
+  filterId: string;
   customLuts: CustomLut[];
+  filters: CustomFilter[];
   recipe: Recipe;
   defaults: Recipe;
   onSelectPreset: (id: string) => void;
   onSelectCustom: (id: string) => void;
+  onSelectFilter: (id: string) => void;
+  onCreateFilter: () => void;
+  onEditFilter: (id: string) => void;
+  onDuplicateFilter: (id: string) => void;
+  onDeleteFilter: (id: string) => void;
+  onImportFilter: () => void;
   onRecipe: (key: RecipeKey, value: number) => void;
   onReset: (key: RecipeKey) => void;
   stampOn: boolean;
@@ -85,28 +101,96 @@ export default function ControlDeck(props: ControlDeckProps) {
 
 function FilmTab({
   lutId,
+  filterId,
   customLuts,
+  filters,
   recipe,
   defaults,
   onSelectPreset,
   onSelectCustom,
+  onSelectFilter,
+  onCreateFilter,
+  onEditFilter,
+  onDuplicateFilter,
+  onDeleteFilter,
+  onImportFilter,
   onRecipe,
   onReset,
 }: ControlDeckProps) {
   return (
     <div className="space-y-3">
       <p className="text-[11px] leading-5 text-white/50">
-        내장 33³ 필름과 불러온 .cube. TITLE, LUT_3D_SIZE, DOMAIN_MIN, DOMAIN_MAX를 읽습니다.
+        내장 필름, 직접 만든 필터, 불러온 .cube. 필터는 이 기기에 남고 촬영본에도 같게 적용됩니다.
       </p>
+      <div>
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <h3 className="text-[11px] tracking-[0.14em] text-white/50">내 필터</h3>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              data-testid="import-filter"
+              onClick={onImportFilter}
+              className="border border-white/15 px-2 py-1 text-[11px] text-white/80"
+            >
+              가져오기
+            </button>
+            <button
+              type="button"
+              data-testid="new-filter"
+              onClick={onCreateFilter}
+              className="bg-[#DE1A1A] px-2 py-1 text-[11px] text-white"
+            >
+              새 필터
+            </button>
+          </div>
+        </div>
+        {filters.length === 0 ? (
+          <p className="border border-dashed border-white/15 px-3 py-3 text-xs text-white/40">
+            저장한 필터가 없습니다.
+          </p>
+        ) : (
+          <div className="grid gap-1.5">
+            {filters.map((filter) => {
+              const pressed = filterId === filter.id;
+              return (
+                <div
+                  key={filter.id}
+                  className={`border ${pressed ? "border-[#DE1A1A] bg-black/40" : "border-white/10"}`}
+                >
+                  <button
+                    type="button"
+                    data-testid="saved-filter"
+                    data-name={filter.name}
+                    aria-pressed={pressed}
+                    onClick={() => onSelectFilter(filter.id)}
+                    className="flex w-full items-center gap-3 px-2 py-2 text-left"
+                  >
+                    <span className="h-8 w-2 shrink-0" style={{ background: filterSwatch(filter.grade) }} />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm text-white">{filter.name}</span>
+                      <span className="block truncate text-[11px] text-white/45">{baseLabel(filter.base)}</span>
+                    </span>
+                  </button>
+                  <div className="flex gap-1 px-2 pb-2">
+                    <RowAction label="편집" name={filter.name} onClick={() => onEditFilter(filter.id)} />
+                    <RowAction label="복제" name={filter.name} onClick={() => onDuplicateFilter(filter.id)} />
+                    <RowAction label="삭제" name={filter.name} onClick={() => onDeleteFilter(filter.id)} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
       <div className="grid gap-1.5">
         {FILM_PRESETS.map((preset) => (
           <button
             key={preset.id}
             type="button"
-            aria-pressed={lutId === preset.id}
+            aria-pressed={!filterId && lutId === preset.id}
             onClick={() => onSelectPreset(preset.id)}
             className={`flex items-center gap-3 border px-2 py-2 text-left ${
-              lutId === preset.id ? "border-[#DE1A1A] bg-black/40" : "border-white/10"
+              !filterId && lutId === preset.id ? "border-[#DE1A1A] bg-black/40" : "border-white/10"
             }`}
           >
             <span className="h-8 w-2 shrink-0" style={{ background: preset.swatch }} />
@@ -129,10 +213,10 @@ function FilmTab({
               <button
                 key={item.id}
                 type="button"
-                aria-pressed={lutId === item.id}
+                aria-pressed={!filterId && lutId === item.id}
                 onClick={() => onSelectCustom(item.id)}
                 className={`border px-2 py-2 text-left ${
-                  lutId === item.id ? "border-[#DE1A1A]" : "border-white/10"
+                  !filterId && lutId === item.id ? "border-[#DE1A1A]" : "border-white/10"
                 }`}
               >
                 <span className="block text-sm text-white">{item.lut.title}</span>
@@ -172,6 +256,9 @@ function RecipeTab({
   const pixels = outputSize(aspectRatio(aspect), preset, preset.longEdge, 4096);
   return (
     <div className="space-y-3">
+      <p className="text-[11px] leading-5 text-white/45">
+        이 값은 뷰파인더에 바로 적용됩니다. 이름으로 남기려면 필름 탭에서 새 필터를 여세요.
+      </p>
       <div>
         <div className="mb-1.5 flex items-baseline justify-between gap-3">
           <span className="text-[12px] text-white/85">화소</span>
@@ -387,6 +474,19 @@ function DriveTab({
         </a>
       )}
     </div>
+  );
+}
+
+function RowAction({ label, name, onClick }: { label: string; name: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`${name} ${label}`}
+      onClick={onClick}
+      className="border border-white/10 px-2 py-1 text-[11px] text-white/75"
+    >
+      {label}
+    </button>
   );
 }
 

@@ -42,6 +42,16 @@ uniform float uStampEnabled;
 uniform vec4 uStampRect;
 uniform float uHasImage;
 uniform float uDigicam;
+uniform float uShadows;
+uniform float uHighlights;
+uniform float uVibrance;
+uniform float uTint;
+uniform float uHalation;
+uniform float uBloom;
+uniform vec3 uSplitShadow;
+uniform float uSplitShadowAmt;
+uniform vec3 uSplitHighlight;
+uniform float uSplitHighlightAmt;
 
 float hash(vec2 p) {
   // fract/dot stays stable for cell coordinates. sin() of a large angle
@@ -51,12 +61,44 @@ float hash(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-vec3 grade(vec3 color) {
+void accumHalo(vec2 suv, vec2 offset, inout vec3 acc, inout float weight) {
+  vec3 tap = texture(uImage, suv + offset).rgb;
+  float luma = dot(tap, vec3(0.2126, 0.7152, 0.0722));
+  float w = smoothstep(0.48, 0.96, luma);
+  acc += tap * w;
+  weight += w;
+}
+
+vec3 sampleHalo(vec2 suv) {
+  vec2 radius = (uCrop.zw - uCrop.xy) * (0.028 / max(uZoom, 0.001));
+  vec3 acc = vec3(0.0);
+  float weight = 0.0;
+  accumHalo(suv, vec2(radius.x, 0.0), acc, weight);
+  accumHalo(suv, vec2(-radius.x, 0.0), acc, weight);
+  accumHalo(suv, vec2(0.0, radius.y), acc, weight);
+  accumHalo(suv, vec2(0.0, -radius.y), acc, weight);
+  accumHalo(suv, radius * 0.72, acc, weight);
+  accumHalo(suv, vec2(-radius.x, radius.y) * 0.72, acc, weight);
+  accumHalo(suv, vec2(radius.x, -radius.y) * 0.72, acc, weight);
+  accumHalo(suv, -radius * 0.72, acc, weight);
+  return acc / max(weight, 1e-3);
+}
+
+vec3 grade(vec3 color, vec3 halo) {
   vec3 c = color * exp2(uExposure);
   c.r += uWarmth * 0.16;
   c.b -= uWarmth * 0.16;
   c.g += uWarmth * 0.015;
+  c.g -= uTint * 0.16;
+  c.r += uTint * 0.05;
+  c.b += uTint * 0.04;
   c = (c - 0.5) * uContrast + 0.5;
+
+  float tone0 = dot(max(c, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+  float shadowMask = 1.0 - smoothstep(0.0, 0.62, tone0);
+  float highMask = smoothstep(0.42, 1.0, tone0);
+  c += uShadows * shadowMask * 0.55;
+  c += uHighlights * highMask * 0.42;
 
   float amt = clamp(uHighlight, 0.0, 1.0);
   vec3 hi = max(c - vec3(0.72), vec3(0.0));
@@ -80,6 +122,21 @@ vec3 grade(vec3 color) {
   float sat = clamp(uSaturation + 1.0, 0.0, 2.0);
   c = mix(vec3(luma), c, sat);
 
+  float maxC = max(c.r, max(c.g, c.b));
+  float minC = min(c.r, min(c.g, c.b));
+  float dull = 1.0 - clamp(maxC - minC, 0.0, 1.0);
+  float lumaV = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(lumaV), c, clamp(1.0 + uVibrance * dull, 0.0, 2.2));
+
+  float tone = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float shadowW = 1.0 - smoothstep(0.12, 0.58, tone);
+  float highW = smoothstep(0.42, 0.88, tone);
+  c = mix(c, mix(c, uSplitShadow, 0.72), shadowW * uSplitShadowAmt);
+  c = mix(c, mix(c, uSplitHighlight, 0.72), highW * uSplitHighlightAmt);
+
+  c += halo * uBloom * 0.55;
+  c += halo * vec3(1.15, 0.32, 0.12) * uHalation * 0.75;
+
   float cell = max(uGrainSize, 0.35) * 2.2 * (uResolution.y / 1080.0);
   vec2 cellId = floor(gl_FragCoord.xy / max(cell, 0.5));
   // uTime may be large; reduce it before adding it to the cell id so the
@@ -89,7 +146,7 @@ vec3 grade(vec3 color) {
   float coarse = hash(cellId + anim);
   float fine = hash(gl_FragCoord.xy + anim.yx);
   float grainN = coarse * 0.75 + fine * 0.25;
-  float mask = mix(1.45, 0.42, smoothstep(0.04, 0.86, luma));
+  float mask = mix(1.45, 0.42, smoothstep(0.04, 0.86, tone));
   c += (grainN - 0.5) * uGrain * 0.9 * mask;
 
   if (uDigicam > 0.001) {
@@ -124,7 +181,11 @@ void main() {
       ) * 0.25;
       color += (color - blur) * (0.7 * uDigicam);
     }
-    if (uBypass < 0.5) color = grade(color);
+    if (uBypass < 0.5) {
+      vec3 halo = vec3(0.0);
+      if (uBloom > 0.001 || uHalation > 0.001) halo = sampleHalo(suv);
+      color = grade(color, halo);
+    }
   }
 
   if (uStampEnabled > 0.5 && uBypass < 0.5 && uStampRect.z > 0.0 && uStampRect.w > 0.0) {

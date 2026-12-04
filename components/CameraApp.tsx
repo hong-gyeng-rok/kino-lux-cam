@@ -13,18 +13,35 @@ import { isOffline, loadGis, OFFLINE_DRIVE_MESSAGE, requestDriveToken, uploadToD
 import { embedExif, readExifDate } from "@/lib/exif";
 import { shareFrame } from "@/lib/files";
 import { deleteStoredFrame, loadStoredFrames, saveStoredFrame } from "@/lib/roll-store";
+import FilterEditor from "@/components/FilterEditor";
+import {
+  cloneBase,
+  deleteStoredFilter,
+  downloadFilterFile,
+  filterBaseKey,
+  loadFilters,
+  lutForBaseKey,
+  parseFilterFile,
+  resolveFilterBase,
+  saveStoredFilter,
+  standardLut,
+  uniqueFilterName,
+  type FilterDraft,
+} from "@/lib/filters";
 import { FilmPipeline, type DrawParams, type PipelineSource } from "@/lib/gl/pipeline";
 import { parseCube } from "@/lib/lut/parser";
 import { DEFAULT_PRESET_ID, FILM_PRESETS, presetById } from "@/lib/lut/presets";
-import { NEUTRAL_RECIPE, type RecipeKey } from "@/lib/recipe";
+import { clampRecipe, NEUTRAL_RECIPE, type RecipeKey } from "@/lib/recipe";
 import type { SaveResolutionId } from "@/lib/resolution";
 import { drawSimulator, syncSimulatorSize } from "@/lib/simulator";
 import { loadSettings, saveSettings } from "@/lib/storage";
 import {
   ASPECTS,
   type AspectId,
+  type CustomFilter,
   type CustomLut,
   type Facing,
+  type FilterBase,
   type FilmFrame,
   type Lut3D,
   type Recipe,
@@ -63,6 +80,9 @@ const BOOT_FALLBACK = {
   driveFolderId: "",
   driveAuto: false,
   saveResolution: "2mp" as SaveResolutionId,
+  activeFilterId: "",
+  activeFilterName: "",
+  activeFilterBase: "",
 };
 
 function readBoot() {
@@ -90,6 +110,14 @@ export default function CameraApp() {
   const [zoom, setZoom] = useState<ZoomLevel>(() => readBoot().zoom);
   const [tab, setTab] = useState<TabId>("film");
   const [lutId, setLutId] = useState(() => presetById(readBoot().activePreset)?.id ?? fallbackPreset.id);
+  const [filterId, setFilterId] = useState(() => readBoot().activeFilterId);
+  const [filters, setFilters] = useState<CustomFilter[]>([]);
+  const [filtersReady, setFiltersReady] = useState(false);
+  const [rememberedFilter] = useState(() => {
+    const boot = readBoot();
+    return { name: boot.activeFilterName, base: boot.activeFilterBase };
+  });
+  const [editor, setEditor] = useState<FilterDraft | null>(null);
   const [customLuts, setCustomLuts] = useState<CustomLut[]>([]);
   const [recipe, setRecipe] = useState<Recipe>(() => readBoot().recipe);
   const [stampOn, setStampOn] = useState(() => readBoot().stampOn);
@@ -129,14 +157,33 @@ export default function CameraApp() {
   const focusTimer = useRef(0);
   const tokenRef = useRef<{ token: string; clientId: string } | null>(null);
   const cubeRef = useRef<HTMLInputElement>(null);
+  const filterFileRef = useRef<HTMLInputElement>(null);
   const osRef = useRef<HTMLInputElement>(null);
   const albumRef = useRef<HTMLInputElement>(null);
 
-  const activeCustom = customLuts.find((item) => item.id === lutId) ?? null;
-  const activePreset = presetById(lutId);
-  const activeLut = activeCustom?.lut ?? activePreset?.lut ?? fallbackPreset.lut;
-  const activeTitle = activeCustom?.lut.title ?? activePreset?.title ?? fallbackPreset.title;
-  const recipeDefaults = activePreset?.recipe ?? NEUTRAL_RECIPE;
+  const activeFilter = filterId ? (filters.find((item) => item.id === filterId) ?? null) : null;
+  const activeCustom = !filterId && !editor ? (customLuts.find((item) => item.id === lutId) ?? null) : null;
+  const activePreset = !filterId && !editor ? presetById(lutId) : null;
+  const identityLut = standardLut();
+  let activeLut = identityLut;
+  let activeTitle = fallbackPreset.title;
+  if (editor) {
+    activeLut = resolveFilterBase(editor.base);
+    activeTitle = editor.name.trim() || "새 필터";
+  } else if (activeFilter) {
+    activeLut = resolveFilterBase(activeFilter.base);
+    activeTitle = activeFilter.name;
+  } else if (filterId && !filtersReady) {
+    activeTitle = rememberedFilter.name || "필터";
+    activeLut = lutForBaseKey(rememberedFilter.base) ?? identityLut;
+  } else if (activeCustom) {
+    activeLut = activeCustom.lut;
+    activeTitle = activeCustom.lut.title;
+  } else if (activePreset) {
+    activeLut = activePreset.lut;
+    activeTitle = activePreset.title;
+  }
+  const recipeDefaults = activeFilter?.grade ?? activePreset?.recipe ?? NEUTRAL_RECIPE;
 
   const live = useRef<LiveState>({
     mode: "idle",
@@ -325,6 +372,24 @@ export default function CameraApp() {
   }, [startLive]);
 
   useEffect(() => {
+    let cancel = false;
+    void loadFilters()
+      .then((rows) => {
+        if (cancel) return;
+        setFilters(rows);
+        setFilterId((current) => (current && rows.every((row) => row.id !== current) ? "" : current));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancel) setFiltersReady(true);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const persistedPreset = presetById(lutId)?.id ?? DEFAULT_PRESET_ID;
     saveSettings({
       recipe,
       aspect,
@@ -333,13 +398,37 @@ export default function CameraApp() {
       stampOn,
       shortYear,
       stampSize,
-      activePreset: activePreset?.id ?? DEFAULT_PRESET_ID,
+      activePreset: persistedPreset,
       driveClientId,
       driveFolderId,
       driveAuto,
       saveResolution,
+      activeFilterId: filterId,
+      activeFilterName: activeFilter?.name ?? (filterId && !filtersReady ? rememberedFilter.name : ""),
+      activeFilterBase: activeFilter
+        ? filterBaseKey(activeFilter.base)
+        : filterId && !filtersReady
+          ? rememberedFilter.base
+          : "",
     });
-  }, [recipe, aspect, grid, zoom, stampOn, shortYear, stampSize, activePreset?.id, driveClientId, driveFolderId, driveAuto, saveResolution]);
+  }, [
+    recipe,
+    aspect,
+    grid,
+    zoom,
+    stampOn,
+    shortYear,
+    stampSize,
+    lutId,
+    filterId,
+    filtersReady,
+    activeFilter,
+    rememberedFilter,
+    driveClientId,
+    driveFolderId,
+    driveAuto,
+    saveResolution,
+  ]);
 
   useEffect(() => {
     if (!driveClientId.trim() || isOffline()) return;
@@ -619,6 +708,196 @@ export default function CameraApp() {
     void deleteStoredFrame(id).catch(() => undefined);
   }
 
+  function currentBase(): FilterBase {
+    if (activeFilter) return cloneBase(activeFilter.base);
+    if (activeCustom) return { type: "cube", fileName: activeCustom.fileName, lut: activeCustom.lut };
+    if (activePreset && activePreset.id !== "standard") return { type: "builtin", presetId: activePreset.id };
+    return { type: "none" };
+  }
+
+  function openCreate() {
+    setEditor({
+      mode: "create",
+      id: null,
+      name: uniqueFilterName(
+        "내 필터",
+        filters.map((item) => item.name),
+      ),
+      base: currentBase(),
+      snapshot: { recipe, filterId, lutId },
+    });
+  }
+
+  function openEdit(id: string) {
+    const filter = filters.find((item) => item.id === id);
+    if (!filter) return;
+    setEditor({
+      mode: "edit",
+      id: filter.id,
+      name: filter.name,
+      base: cloneBase(filter.base),
+      snapshot: { recipe, filterId, lutId },
+    });
+    setFilterId(filter.id);
+    setRecipe(clampRecipe(filter.grade));
+  }
+
+  function closeEditor() {
+    if (!editor) return;
+    setRecipe(editor.snapshot.recipe);
+    setFilterId(editor.snapshot.filterId);
+    setLutId(editor.snapshot.lutId);
+    setEditor(null);
+  }
+
+  async function saveEditor() {
+    if (!editor) return;
+    const name = editor.name.trim().slice(0, 40);
+    if (!name) {
+      notify("필터 이름을 입력하세요.");
+      return;
+    }
+    const existing = editor.id ? filters.find((item) => item.id === editor.id) : null;
+    if (!existing && filters.length >= 40) {
+      notify("필터는 40개까지 저장할 수 있습니다.");
+      return;
+    }
+    const now = Date.now();
+    const record: CustomFilter = {
+      id: editor.id ?? crypto.randomUUID(),
+      name,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      base: cloneBase(editor.base),
+      grade: clampRecipe(recipe),
+    };
+    try {
+      await saveStoredFilter(record);
+    } catch {
+      notify("필터를 저장하지 못했습니다.");
+      return;
+    }
+    setFilters((current) => [record, ...current.filter((item) => item.id !== record.id)]);
+    setFilterId(record.id);
+    setRecipe(record.grade);
+    setEditor(null);
+    notify(`${name} 필터를 저장했습니다.`);
+  }
+
+  async function duplicateFilter(id: string) {
+    const source =
+      editor && editor.id === id
+        ? {
+            name: editor.name,
+            base: editor.base,
+            grade: clampRecipe(recipe),
+          }
+        : filters.find((item) => item.id === id);
+    if (!source) return;
+    if (filters.length >= 40) {
+      notify("필터는 40개까지 저장할 수 있습니다.");
+      return;
+    }
+    const now = Date.now();
+    const copy: CustomFilter = {
+      id: crypto.randomUUID(),
+      name: uniqueFilterName(`${source.name.trim() || "필터"} 사본`, filters.map((item) => item.name)),
+      createdAt: now,
+      updatedAt: now,
+      base: cloneBase(source.base),
+      grade: clampRecipe(source.grade),
+    };
+    try {
+      await saveStoredFilter(copy);
+    } catch {
+      notify("필터를 복제하지 못했습니다.");
+      return;
+    }
+    setFilters((current) => [copy, ...current]);
+    setFilterId(copy.id);
+    setRecipe(copy.grade);
+    if (editor) {
+      setEditor({
+        mode: "edit",
+        id: copy.id,
+        name: copy.name,
+        base: cloneBase(copy.base),
+        snapshot: editor.snapshot,
+      });
+    }
+    notify(`${copy.name} 필터를 만들었습니다.`);
+  }
+
+  async function removeFilter(id: string) {
+    const filter = filters.find((item) => item.id === id);
+    if (!filter) return;
+    if (!window.confirm(`${filter.name} 필터를 삭제할까요?`)) return;
+    try {
+      await deleteStoredFilter(id);
+    } catch {
+      notify("필터를 삭제하지 못했습니다.");
+      return;
+    }
+    setFilters((current) => current.filter((item) => item.id !== id));
+    if (editor?.id === id) setEditor(null);
+    if (filterId === id) {
+      const standard = presetById("standard") ?? fallbackPreset;
+      setFilterId("");
+      setLutId(standard.id);
+      setRecipe(standard.recipe);
+    }
+    notify("필터를 삭제했습니다.");
+  }
+
+  function selectFilter(id: string) {
+    const filter = filters.find((item) => item.id === id);
+    if (!filter) return;
+    setFilterId(filter.id);
+    setRecipe(clampRecipe(filter.grade));
+  }
+
+  function exportEditor() {
+    if (!editor) return;
+    const name = editor.name.trim() || "filter";
+    downloadFilterFile({
+      id: editor.id ?? "draft",
+      name,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      base: editor.base,
+      grade: clampRecipe(recipe),
+    });
+  }
+
+  async function importFilterFile(list: FileList | null) {
+    const file = list?.[0];
+    if (!file) return;
+    try {
+      if (filters.length >= 40) {
+        notify("필터는 40개까지 저장할 수 있습니다.");
+        return;
+      }
+      const parsed = parseFilterFile(await file.text());
+      const now = Date.now();
+      const record: CustomFilter = {
+        id: crypto.randomUUID(),
+        name: uniqueFilterName(parsed.name, filters.map((item) => item.name)),
+        createdAt: now,
+        updatedAt: now,
+        base: parsed.base,
+        grade: parsed.grade,
+      };
+      await saveStoredFilter(record);
+      setFilters((current) => [record, ...current]);
+      setFilterId(record.id);
+      setRecipe(record.grade);
+      setEditor(null);
+      notify(`${record.name} 필터를 가져왔습니다.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "필터 파일을 읽지 못했습니다.");
+    }
+  }
+
   const canShoot = !webglError && (mode === "live" || mode === "sim" || mode === "still");
 
   return (
@@ -633,7 +912,12 @@ export default function CameraApp() {
         </div>
         <div className="flex items-center gap-2">
           <InstallHint />
-          <p className="text-right font-mono text-[10px] tracking-[0.16em] text-[#FF6A1A]">{activeTitle}</p>
+          <p
+            data-testid="active-look"
+            className="max-w-[46vw] truncate text-right font-mono text-[10px] tracking-[0.16em] text-[#FF6A1A]"
+          >
+            {activeTitle}
+          </p>
         </div>
       </header>
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -672,16 +956,28 @@ export default function CameraApp() {
           tab={tab}
           onTab={setTab}
           lutId={lutId}
+          filterId={filterId}
           customLuts={customLuts}
+          filters={filters}
           recipe={recipe}
           defaults={recipeDefaults}
           onSelectPreset={(id) => {
             const preset = presetById(id);
             if (!preset) return;
+            setFilterId("");
             setLutId(id);
             setRecipe(preset.recipe);
           }}
-          onSelectCustom={setLutId}
+          onSelectCustom={(id) => {
+            setFilterId("");
+            setLutId(id);
+          }}
+          onSelectFilter={selectFilter}
+          onCreateFilter={openCreate}
+          onEditFilter={openEdit}
+          onDuplicateFilter={(id) => void duplicateFilter(id)}
+          onDeleteFilter={(id) => void removeFilter(id)}
+          onImportFilter={() => filterFileRef.current?.click()}
           onRecipe={(key, value) => setRecipe((current) => ({ ...current, [key]: value }))}
           onReset={(key: RecipeKey) => setRecipe((current) => ({ ...current, [key]: recipeDefaults[key] }))}
           stampOn={stampOn}
@@ -743,6 +1039,28 @@ export default function CameraApp() {
           onDelete={deleteFrame}
         />
       )}
+      {editor && (
+        <FilterEditor
+          mode={editor.mode}
+          name={editor.name}
+          base={editor.base}
+          recipe={recipe}
+          customLuts={customLuts}
+          onName={(value) => setEditor((current) => (current ? { ...current, name: value } : current))}
+          onBase={(base) => setEditor((current) => (current ? { ...current, base } : current))}
+          onRecipe={(key, value) => setRecipe((current) => ({ ...current, [key]: value }))}
+          onSave={() => void saveEditor()}
+          onClose={closeEditor}
+          onDuplicate={() => {
+            if (editor.id) void duplicateFilter(editor.id);
+          }}
+          onDelete={() => {
+            if (editor.id) void removeFilter(editor.id);
+          }}
+          onExport={exportEditor}
+          onImport={() => filterFileRef.current?.click()}
+        />
+      )}
       {notice && (
         <div
           role="status"
@@ -751,6 +1069,17 @@ export default function CameraApp() {
           {notice}
         </div>
       )}
+      <input
+        ref={filterFileRef}
+        data-testid="filter-file"
+        className="hidden"
+        type="file"
+        accept=".json,application/json"
+        onChange={(event) => {
+          void importFilterFile(event.target.files);
+          event.target.value = "";
+        }}
+      />
       <input
         ref={cubeRef}
         data-testid="cube-input"

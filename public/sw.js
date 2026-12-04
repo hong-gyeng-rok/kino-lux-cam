@@ -1,5 +1,5 @@
 /* Static worker. Discovers assets from the live document, not from a build manifest. */
-const VERSION = "kino-lux-v2";
+const VERSION = "kino-lux-v3";
 const SHELL = `${VERSION}-shell`;
 const STATIC = `${VERSION}-static`;
 const RUNTIME = `${VERSION}-runtime`;

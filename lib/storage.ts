@@ -17,6 +17,9 @@ export type PersistedSettings = {
   driveFolderId: string;
   driveAuto: boolean;
   saveResolution: SaveResolutionId;
+  activeFilterId: string;
+  activeFilterName: string;
+  activeFilterBase: string;
 };
 
 const ASPECTS: AspectId[] = ["3:2", "4:3", "16:9", "1:1"];
@@ -44,6 +47,9 @@ export function loadSettings(fallback: PersistedSettings): PersistedSettings {
       driveFolderId: typeof data.driveFolderId === "string" ? data.driveFolderId : "",
       driveAuto: Boolean(data.driveAuto),
       saveResolution: isSaveResolutionId(data.saveResolution) ? data.saveResolution : fallback.saveResolution,
+      activeFilterId: typeof data.activeFilterId === "string" ? data.activeFilterId : "",
+      activeFilterName: typeof data.activeFilterName === "string" ? data.activeFilterName : "",
+      activeFilterBase: typeof data.activeFilterBase === "string" ? data.activeFilterBase : "",
     };
   } catch {
     return fallback;

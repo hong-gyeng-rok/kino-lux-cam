@@ -83,6 +83,16 @@ export class FilmPipeline {
       "uStampRect",
       "uHasImage",
       "uDigicam",
+      "uShadows",
+      "uHighlights",
+      "uVibrance",
+      "uTint",
+      "uHalation",
+      "uBloom",
+      "uSplitShadow",
+      "uSplitShadowAmt",
+      "uSplitHighlight",
+      "uSplitHighlightAmt",
     ]);
     this.vao = createQuad(gl);
     this.imageTex = createTexture2D(gl);
@@ -257,6 +267,16 @@ export class FilmPipeline {
     gl.uniform4f(u.uStampRect, stamp.x, stamp.y, stamp.w, stamp.h);
     gl.uniform1f(u.uHasImage, hasImage ? 1 : 0);
     gl.uniform1f(u.uDigicam, params.digicam ?? 0);
+    gl.uniform1f(u.uShadows, recipe.shadows);
+    gl.uniform1f(u.uHighlights, recipe.highlights);
+    gl.uniform1f(u.uVibrance, recipe.vibrance);
+    gl.uniform1f(u.uTint, recipe.tint);
+    gl.uniform1f(u.uHalation, recipe.halation);
+    gl.uniform1f(u.uBloom, recipe.bloom);
+    gl.uniform3f(u.uSplitShadow, recipe.splitShadow[0], recipe.splitShadow[1], recipe.splitShadow[2]);
+    gl.uniform1f(u.uSplitShadowAmt, recipe.splitShadowAmt);
+    gl.uniform3f(u.uSplitHighlight, recipe.splitHighlight[0], recipe.splitHighlight[1], recipe.splitHighlight[2]);
+    gl.uniform1f(u.uSplitHighlightAmt, recipe.splitHighlightAmt);
   }
 }
 

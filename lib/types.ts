@@ -33,6 +33,7 @@ export type Lut3D = {
 
 export type Recipe = {
   exposure: number;
+  /** Highlight shoulder rolloff, 0–100. Distinct from the bipolar `highlights` lift. */
   highlight: number;
   warmth: number;
   contrast: number;
@@ -42,6 +43,33 @@ export type Recipe = {
   grainSize: number;
   vignette: number;
   lutStrength: number;
+  /** -100 crushes shadows, +100 lifts them. */
+  shadows: number;
+  /** -100 pulls highlights down, +100 opens them. */
+  highlights: number;
+  vibrance: number;
+  /** -100 green, +100 magenta. */
+  tint: number;
+  halation: number;
+  bloom: number;
+  splitShadowHue: number;
+  splitShadow: number;
+  splitHighlightHue: number;
+  splitHighlight: number;
+};
+
+export type FilterBase =
+  | { type: "none" }
+  | { type: "builtin"; presetId: string }
+  | { type: "cube"; fileName: string; lut: Lut3D };
+
+export type CustomFilter = {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  base: FilterBase;
+  grade: Recipe;
 };
 
 export type FilmFrame = {

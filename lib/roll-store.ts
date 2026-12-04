@@ -1,6 +1,6 @@
+import { openDb } from "./idb";
 import type { FilmFrame } from "./types";
 
-const DB_NAME = "kino-lux-cam";
 const STORE = "frames";
 
 type StoredFrame = {
@@ -9,18 +9,6 @@ type StoredFrame = {
   takenAt: number;
   blob: Blob;
 };
-
-function openDb() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "id" });
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
 
 export async function loadStoredFrames(): Promise<FilmFrame[]> {
   const db = await openDb();
